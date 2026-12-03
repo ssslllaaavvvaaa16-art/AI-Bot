@@ -49,8 +49,7 @@ def normalize_message(message, allowed, *, kind="history", changed=None):
     if not isinstance(author, str):
         raise MaxError("MAX_INVALID_SENDER")
     # Keep attachment descriptors only. Links and download tokens never leave the provider response.
-    metadata = [{key: item[key] for key in ("type", "filename", "size") if key in item}
-                for item in attachments or []]
+    metadata = [{"type": item["type"]} for item in attachments or [] if isinstance(item.get("type"), str)]
     return {"chat_id": chat, "mid": message_id(body.get("mid")), "kind": kind, "changed": changed,
             "priority": {"history": 0, "message_created": 1, "message_edited": 2}[kind],
             "published": published, "author": author, "text": value if value is not None else "",
@@ -81,8 +80,16 @@ class Collector:
             raise ValueError("Long Polling отключён")
         marker = self.journal.cursor(self.bot_id)
         rows, next_marker = self.api.updates(marker, seconds)
-        events = [event for row in rows if (event := normalize_update(row, self.api.chat_ids))]
-        return self.journal.append(events, bot_id=self.bot_id, previous=marker, marker=next_marker)
+        events, issues = [], []
+        for row in rows:
+            try:
+                event = normalize_update(row, self.api.chat_ids)
+            except MaxError as exc:
+                issues.append(exc.code)
+                continue
+            if event:
+                events.append(event)
+        return self.journal.append(events, bot_id=self.bot_id, previous=marker, marker=next_marker, issues=issues)
 
     def webhook(self, supplied, expected, raw):
         if self.mode != "webhook":
@@ -117,14 +124,28 @@ class Collector:
                 queries += 1
                 events = []
                 for row in rows:
-                    event = normalize_message(row, {chat})
-                    if event is None or not lo <= event["published"] < hi:
-                        raise MaxError("MAX_HISTORY_RANGE_MISMATCH")
-                    events.append(event)
+                    try:
+                        event = normalize_message(row, {chat})
+                        if event is None or not lo <= event["published"] < hi:
+                            raise MaxError("MAX_HISTORY_RANGE_MISMATCH")
+                        events.append(event)
+                    except MaxError as exc:
+                        result = exc.code
                 self.journal.append(events)
+                if len(events) != len(rows):
+                    # Preserve usable rows but never claim this page was verified.
+                    continue
+                if self.journal.history_conflicts(events) and result == "API_WINDOW_SCANNED":
+                    result = "HISTORY_REVISION_UNVERIFIED"
                 if len(rows) == count and hi - lo > 1:
-                    middle = (lo + hi) // 2
-                    stack.extend(((lo, middle), (middle, hi)))
+                    stamps = [event["published"] for event in events]
+                    if stamps != sorted(stamps, reverse=True):
+                        result = "MAX_HISTORY_ORDER"
+                        continue
+                    oldest = stamps[-1]
+                    if lo < oldest:
+                        stack.append((lo, oldest))
+                    stack.append((oldest, oldest + 1))
                     continue
                 if len(rows) == count:
                     result = "SATURATED_TIMESTAMP"

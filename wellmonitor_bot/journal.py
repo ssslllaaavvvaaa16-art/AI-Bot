@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import sqlite3
@@ -15,7 +15,7 @@ def json_text(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 def iso_ms(value):
-    return datetime.fromtimestamp(value / 1000, timezone.utc).isoformat()
+    return (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=value)).isoformat()
 
 @contextmanager
 def connect(path):
@@ -61,7 +61,7 @@ class Journal:
             row = db.execute("SELECT marker FROM max_cursor WHERE bot_id=?", (bot_id,)).fetchone()
         return row[0] if row is not None else None
 
-    def append(self, events, *, bot_id=None, previous=None, marker=None):
+    def append(self, events, *, bot_id=None, previous=None, marker=None, issues=()):
         """Keep auditable revisions. Deletion wins ties and cannot be undone by history."""
         with connect(self.path) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -90,16 +90,31 @@ class Journal:
                         attachments=COALESCE(excluded.attachments,max_message.attachments),
                         received=excluded.received
                     WHERE (max_message.deleted=0
-                       AND (excluded.changed>max_message.changed OR
+                       AND (excluded.deleted=1 OR excluded.changed>max_message.changed OR
                             (excluded.changed=max_message.changed AND excluded.priority>max_message.priority)))
-                       OR (max_message.deleted=1 AND max_message.published IS NULL AND excluded.published IS NOT NULL
-                           AND excluded.deleted=1)
                     """, (chat, mid, event["published"], event["changed"], event["priority"],
                           kind == "message_removed", event["author"], event["text"],
                           json_text(event["attachments"]) if event["attachments"] is not None else None, received))
+                if event["published"] is not None:
+                    db.execute("UPDATE max_message SET published=? WHERE chat_id=? AND mid=? AND published IS NULL",
+                               (event["published"], chat, mid))
+            if issues:
+                db.execute("INSERT OR REPLACE INTO runtime VALUES('max_event_problem',?)",
+                           (json_text({"codes": sorted(set(issues)), "count": len(issues), "at": now_ms()}),))
             if bot_id is not None and marker is not None:
                 db.execute("INSERT OR REPLACE INTO max_cursor VALUES(?,?)", (bot_id, marker))
         return inserted
+
+    def history_conflicts(self, events):
+        """A history snapshot has no edit timestamp. Compare against the event head after ingest."""
+        with connect(self.path) as db:
+            for event in events:
+                head = db.execute("SELECT text,attachments,deleted FROM max_message WHERE chat_id=? AND mid=?",
+                                  (event["chat_id"], event["mid"])).fetchone()
+                if head and not head["deleted"] and (head["text"] != event["text"]
+                        or head["attachments"] != json_text(event["attachments"])):
+                    return True
+        return False
 
     def mark_coverage(self, chat, start, end, state):
         with connect(self.path) as db, db:

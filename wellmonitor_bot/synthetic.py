@@ -71,6 +71,8 @@ class MockMAX:
                     chat = int(path.path.split("/")[2])
                     if chat not in mock.chats:
                         self.reply(403, {})
+                    elif path.path.endswith("/members/me"):
+                        self.reply(200, {"user_id": 42, "is_admin": True, "permissions": ["read_all_messages"]})
                     elif path.path.endswith("/members/admins"):
                         self.reply(200, {"members": [{"user_id": 42, "permissions": ["read_all_messages"]}]})
                     else:

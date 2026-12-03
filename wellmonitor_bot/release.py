@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 from tempfile import NamedTemporaryFile
 import threading
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -20,6 +21,9 @@ from .collector import Collector
 from .delivery import Delivery, EmailProvider, MailFailure, address, make_archive, make_mail
 from .journal import Journal, connect, now_ms
 from .max_api import MaxAPI, MaxError, SECRET
+from .secret_store import read_secret
+
+PROFILES = ("DEMO", "TEST", "PRODUCTION")
 
 DEFAULT = {
     "sources": {str(-100 - n): f"Фаза {n}" for n in range(1, 6)},
@@ -32,12 +36,12 @@ DEFAULT = {
     "smtp_host": "127.0.0.1", "smtp_port": 18766, "smtp_tls": "mock", "smtp_username": "",
 }
 
-def settings(data):
+def settings(data, *, allow_empty=False):
     if type(data) is not dict or set(data) - set(DEFAULT):
         raise ValueError("Неизвестные ключи конфигурации")
     config = {**DEFAULT, **data}
     sources = config["sources"]
-    if not isinstance(sources, dict) or not 1 <= len(sources) <= 100:
+    if not isinstance(sources, dict) or not (0 if allow_empty else 1) <= len(sources) <= 100:
         raise ValueError("Задайте от 1 до 100 групп")
     names = set()
     for key, name in sources.items():
@@ -143,21 +147,21 @@ def singleton(root):
         yield
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, profile="DEMO"):
+        if profile not in PROFILES:
+            raise ValueError("Неизвестный профиль")
+        self.profile = profile
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.config_path = self.root / "settings.json"
         self.journal = Journal(self.root / "wellmonitor.sqlite")
         self.config = self.load()
-        scope = "LIVE_MAX" if self.config["mock_max"] is None else "MOCK_MAX"
+        scope = "MOCK_MAX" if profile == "DEMO" else profile
         with connect(self.journal.path) as db, db:
             db.execute("INSERT OR IGNORE INTO runtime VALUES('max_scope',?)", (json.dumps(scope),))
             saved = db.execute("SELECT value FROM runtime WHERE key='max_scope'").fetchone()[0]
             if json.loads(saved) != scope:
-                has_data = db.execute("SELECT EXISTS(SELECT 1 FROM max_revision) OR EXISTS(SELECT 1 FROM releases)").fetchone()[0]
-                if has_data or (self.root / "reports").exists():
-                    raise ValueError("Для другого контура MAX создайте отдельный каталог данных")
-                db.execute("UPDATE runtime SET value=? WHERE key='max_scope'", (json.dumps(scope),))
+                raise ValueError("Для другого профиля нужен отдельный каталог данных")
         self.collector = None
         self.stop = threading.Event()
         self.paused = threading.Event()
@@ -178,18 +182,39 @@ class App:
 
     def load(self):
         if not self.config_path.exists():
-            return settings({})
-        return settings(json.loads(self.config_path.read_text(encoding="utf-8-sig")))
+            data = {} if self.profile == "DEMO" else {
+                "mock_max": None, "sources": {}, "formats": ["zip"],
+                "smtp_tls": "starttls", "smtp_host": "", "smtp_port": 587,
+                "mode": "webhook" if self.profile == "PRODUCTION" else "polling",
+            }
+        else:
+            data = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
+        return self.profile_settings(data)
+
+    def profile_settings(self, data):
+        config = settings(data, allow_empty=self.profile != "DEMO")
+        if self.profile == "DEMO":
+            if config["mock_max"] is None or config["mail_mode"] == "LIVE":
+                raise ValueError("В DEMO доступны только синтетические источники и почта")
+        elif (config["mock_max"] is not None or config["mail_mode"] == "MOCK"
+              or config["smtp_tls"] == "mock"):
+            raise ValueError("Выбранный профиль требует официального MAX и SMTP с TLS")
+        if self.profile == "TEST" and (len(config["sources"]) > 1 or len(config["recipients"]) != 1):
+            raise ValueError("Для TEST укажите одну согласованную группу и одного адресата")
+        if self.profile == "PRODUCTION" and config["mode"] != "webhook":
+            raise ValueError("Для PRODUCTION выберите Webhook")
+        return config
 
     def save(self, data):
-        config = settings(data)
-        atomic_write(self.config_path, json.dumps(config, ensure_ascii=False, indent=2).encode("utf-8"))
+        with self.job_lock:
+            config = self.profile_settings(data)
+            atomic_write(self.config_path, json.dumps(config, ensure_ascii=False, indent=2).encode("utf-8"))
         return config
 
     def webhook_secret(self):
         if self.config["mock_max"] is not None:
             return "wellmonitor-demo-webhook"
-        value = os.getenv("WMB_WEBHOOK_SECRET", "")
+        value = self.secret("WEBHOOK_SECRET") or ""
         if not SECRET.fullmatch(value):
             raise ValueError("Отсутствует секрет webhook")
         return value
@@ -198,10 +223,15 @@ class App:
     def sources(self):
         return {int(chat): name for chat, name in self.config["sources"].items()}
 
-    def api(self):
-        mock = self.config["mock_max"]
-        return MaxAPI("wellmonitor-demo" if mock else os.getenv("WMB_MAX_TOKEN", ""), self.sources,
-                      mock_url=mock, live_approved=os.getenv("WMB_APPROVE_MAX") == "1",
+    def secret(self, kind):
+        return read_secret(self.root, kind) or os.getenv("WMB_" + kind)
+
+    def api(self, config=None, *, probe=False):
+        config = self.config if config is None else config
+        mock = config["mock_max"]
+        return MaxAPI("wellmonitor-demo" if mock else self.secret("MAX_TOKEN") or "",
+                      [int(chat) for chat in config["sources"]],
+                      mock_url=mock, live_approved=probe or os.getenv("WMB_APPROVE_MAX") == "1",
                       ca_file=os.getenv("WMB_MAX_CA_FILE"))
 
     def check_max(self):
@@ -218,56 +248,80 @@ class App:
     def connect_max(self):
         api = self.api()
         identity = api.identity()
+        if self.profile != "DEMO":
+            if not self.sources:
+                raise MaxError("MAX_NO_SOURCES")
+            for chat in self.sources:
+                api.check_chat(chat, identity["user_id"])
         if self.config["mode"] == "polling" and api.subscriptions():
             raise MaxError("MAX_WEBHOOK_ALREADY_ACTIVE")
         if self.config["mode"] == "webhook":
             self.webhook_secret()
         self.collector = Collector(api, self.journal, identity["user_id"], self.config["mode"])
 
-    def provider(self):
-        config = self.config
+    def provider(self, config=None, *, probe=False):
+        config = self.config if config is None else config
         mode = config["mail_mode"]
-        if mode == "DRY_RUN":
+        if mode == "DRY_RUN" and not probe:
             return None
         if mode == "LIVE" and config["mock_max"] is not None:
             raise PermissionError("Реальная почта требует отдельного контура MAX")
+        mock = self.profile == "DEMO"
         return EmailProvider(config["smtp_host"], config["smtp_port"], config["smtp_tls"],
-                             username=config["smtp_username"], password=os.getenv("WMB_SMTP_PASSWORD"),
-                             mock=mode == "MOCK", approved=os.getenv("WMB_APPROVE_SMTP") == "1")
+                             username=config["smtp_username"], password=None if mock else self.secret("SMTP_PASSWORD"),
+                             mock=mock, approved=probe or os.getenv("WMB_APPROVE_SMTP") == "1")
 
     def reconcile(self, start, end):
         with self.job_lock:
             if self.collector is None:
                 self.connect_max()
+            results = {}
             for chat in self.sources:
                 try:
                     self.collector.api.check_chat(chat, self.collector.bot_id)
-                    self.collector.reconcile(chat, start, end)
+                    results[chat] = self.collector.reconcile(chat, start, end)
                 except MaxError as exc:
                     self.journal.mark_coverage(chat, start, end, exc.code)
                     self.log.warning("MAX_HISTORY %s %s", chat, exc.code)
+                    results[chat] = exc.code
+            return results
 
     def report(self, day, *, send=False, refresh=False):
         with self.job_lock:
             config = self.config
             start, end = window(day, config)
-            if refresh:
-                self.reconcile(start, end)
             mode = config["mail_mode"]
+            if send and mode == "LIVE":
+                if self.load() != config:
+                    raise RuntimeError("CONFIG_RESTART_REQUIRED")
+                if not self.sources or end > now_ms():
+                    raise RuntimeError("REPORT_WINDOW_NOT_READY")
+                provider = self.provider()
+            else:
+                provider = None
             key = f"{'LIVE' if mode == 'LIVE' else mode}:{day}"
             folder = self.root / "reports" / mode / day.isoformat()
             folder.mkdir(parents=True, exist_ok=True)
             with connect(self.journal.path) as db:
                 row = db.execute("SELECT state FROM releases WHERE key=?", (key,)).fetchone()
             eml = folder / "report.eml"
+            if send and mode == "LIVE" and (row is None or row["state"] in ("RETRYABLE", "READY")):
+                checks = self.reconcile(start, end)
+                if set(checks.values()) != {"API_WINDOW_SCANNED"}:
+                    raise RuntimeError("REPORT_HISTORY_UNVERIFIED")
+            elif refresh:
+                self.reconcile(start, end)
+            binding = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
             if row:
                 if send and row["state"] in ("RETRYABLE", "READY") and eml.exists():
                     stored = folder / "envelope.json"
                     envelope = json.loads(stored.read_text(encoding="utf-8"))
+                    if mode == "LIVE" and envelope.get("config_sha256") != binding:
+                        raise RuntimeError("REPORT_RETRY_CONFIG_CHANGED")
                     wire = eml.read_bytes()
                     if envelope["wire_sha256"] != hashlib.sha256(wire).hexdigest():
                         raise RuntimeError("REPORT_CHECKSUM_INVALID")
-                    return Delivery(self.journal).deliver(key, mode, self.provider(),
+                    return Delivery(self.journal).deliver(key, mode, provider or self.provider(),
                                                             envelope["sender"], envelope["recipients"], wire)
                 return row["state"]
             files, manifest = make_archive(self.journal, self.sources, start, end, config["formats"])
@@ -280,11 +334,13 @@ class App:
             atomic_write(folder / "envelope.json", json.dumps({
                 "sender": config["sender"], "recipients": config["recipients"],
                 "wire_sha256": hashlib.sha256(wire).hexdigest(),
+                "config_sha256": binding,
             }).encode())
             atomic_write(eml, wire)
             if not send:
                 return "EML_READY"
-            return Delivery(self.journal).deliver(key, mode, self.provider(), config["sender"], config["recipients"], wire)
+            return Delivery(self.journal).deliver(key, mode, provider or self.provider(),
+                                                  config["sender"], config["recipients"], wire)
 
     def run(self):
         import time as clock
@@ -317,9 +373,12 @@ class App:
                     self.collector.poll(self.config["poll_seconds"])
                 else:
                     self.stop.wait(2)
-            except (MaxError, OSError, RuntimeError, ValueError) as exc:
+            except (MaxError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
                 code = getattr(exc, "code", type(exc).__name__)
-                self.journal.set_runtime("collector", code)
+                try:
+                    self.journal.set_runtime("collector", code)
+                except sqlite3.Error:
+                    self.log.error("RUNTIME_WRITE_FAILED")
                 self.log.warning("RUN %s", code)
                 self.stop.wait(5)
 
@@ -343,12 +402,15 @@ class App:
                                (key, exc.state, now_ms()))
                 Delivery(self.journal).finish(key, exc.state, str(exc))
                 self.log.warning("REPORT %s %s", day, str(exc))
+            except (MaxError, PermissionError, RuntimeError) as exc:
+                self.journal.set_runtime("report_problem", getattr(exc, "code", str(exc)))
 
 def main():
     parser = argparse.ArgumentParser(description="WellMonitor Bot Release 1.0")
     parser.add_argument("--data", type=Path, default=Path("output-release"))
+    parser.add_argument("--profile", choices=PROFILES, default="DEMO")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "check-max", "check-mail", "status", "backup", "demo"):
+    for name in ("init", "check-max", "check-mail", "status", "backup", "demo", "stop"):
         sub.add_parser(name)
     for name in ("collect", "report", "deliver"):
         child = sub.add_parser(name)
@@ -360,12 +422,21 @@ def main():
     subsc.add_argument("url")
     subsc.add_argument("--approve", action="store_true")
     args = parser.parse_args()
-    app = App(args.data)
+    app = App(args.data, args.profile)
     try:
         if args.command == "status":
             from .management import status
             result = status(app)
+        elif args.command == "stop":
+            control = app.root / "server.control"
+            if not control.exists():
+                result = "NOT_RUNNING"
+            else:
+                atomic_write(app.root / "stop.request", control.read_bytes())
+                result = "STOP_REQUESTED"
         elif args.command == "demo":
+            if app.profile != "DEMO":
+                raise ValueError("Демонстрация доступна только в DEMO")
             from .synthetic import demo
             result = demo(app)
         else:
@@ -382,7 +453,7 @@ def main():
 def command(app, args):
     if args.command == "init":
         if not app.config_path.exists():
-            app.save({})
+            app.save(app.config)
         return str(app.config_path)
     if args.command == "check-max":
         return app.check_max()
@@ -406,18 +477,10 @@ def command(app, args):
         app.api().subscribe(args.url, app.webhook_secret(), approved=args.approve)
         return "SUBSCRIBED"
     from .management import serve
-    thread = None
-    if args.command == "run":
-        thread = threading.Thread(target=app.run, daemon=True)
-        thread.start()
     try:
-        serve(app, args.port)
+        serve(app, args.port, collect=args.command == "run")
     except KeyboardInterrupt:
         pass
-    finally:
-        app.stop.set()
-        if thread:
-            thread.join(35)
 
 if __name__ == "__main__":
     main()

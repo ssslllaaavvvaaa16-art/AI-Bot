@@ -7,7 +7,7 @@ import json
 from urllib.parse import parse_qs
 
 from .collector import MAX_WEBHOOK_BYTES
-from .journal import connect, iso_ms
+from .journal import connect, iso_ms, now_ms
 from .release import due_day, schedule
 
 FIELDS = {
@@ -23,7 +23,7 @@ CHOICES = {"mode": ("Сбор событий", ("polling", "webhook")),
            "mail_mode": ("Режим почты", ("DRY_RUN", "MOCK", "LIVE")),
            "smtp_tls": ("TLS", ("mock", "starttls", "implicit"))}
 
-def settings_fields(config):
+def settings_fields(config, profile="DEMO"):
     sources = escape("\n".join(f"{key}={value}" for key, value in config["sources"].items()))
     fields = [f'<label>Источники (по строке ID=Название)<textarea name="sources">{sources}</textarea></label>']
     for key, label in FIELDS.items():
@@ -36,6 +36,12 @@ def settings_fields(config):
             field_type = "number" if type(value) is int else "text"
             fields.append(f'<label>{label}<input type="{field_type}" name="{key}" value="{escape(str(value if value is not None else ""), quote=True)}"></label>')
     for key, (label, choices) in CHOICES.items():
+        if key == "mail_mode":
+            choices = ("DRY_RUN", "MOCK") if profile == "DEMO" else ("DRY_RUN", "LIVE")
+        elif key == "smtp_tls":
+            choices = ("mock",) if profile == "DEMO" else ("starttls", "implicit")
+        elif key == "mode" and profile == "PRODUCTION":
+            choices = ("webhook",)
         options = "".join(f'<option{" selected" if value == config[key] else ""}>{value}</option>' for value in choices)
         fields.append(f'<label>{label}<select name="{key}">{options}</select></label>')
     return '<div class="settings">' + "".join(fields) + "</div>"
@@ -73,16 +79,20 @@ def status(app):
         artifacts = [{"mode": eml.parent.parent.name, "day": eml.parent.name}
                      for eml in sorted((app.root / "reports").glob("*/*/report.eml"), reverse=True)[:50]]
     now = datetime.now(timezone.utc)
+    if "heartbeat" in runtime:
+        runtime["heartbeat_age_seconds"] = max(0, (now_ms() - runtime["heartbeat"]) // 1000)
+    runtime["worker_active"] = bool(getattr(app, "worker", None) and app.worker.is_alive())
     next_report = schedule(due_day(now, app.config) + timedelta(days=1), app.config)
     return {"runtime": runtime, "sources": sources, "total": sum(source["messages"] for source in sources),
             "mail": app.config["mail_mode"], "next_report": next_report.isoformat(), "history": history,
-            "artifacts": artifacts, "pending_config": app.load() != app.config}
+            "artifacts": artifacts, "pending_config": app.load() != app.config, "profile": app.profile}
 
 def form(token, action, label, fields=""):
     return (f'<form method="post" action="/{action}"><input type="hidden" name="csrf" value="{token}">'
             f'{fields}<button>{label}</button></form>')
 
 def page(app):
+    from .setup_wizard import wizard_page
     current = status(app)
     runtime = current["runtime"]
     rows = "".join(
@@ -93,7 +103,7 @@ def page(app):
         f"<td>{iso_ms(row['occurred'])}</td><td>{escape(row['detail'])}</td></tr>" for row in current["history"])
     artifacts = "".join(f"<li>{escape(item['mode'])} · {escape(item['day'])} · report.eml</li>"
                         for item in current["artifacts"])
-    saved = settings_fields(app.load())
+    saved = settings_fields(app.load(), app.profile)
     t = app.csrf
     pieces = [
         "<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
@@ -103,11 +113,13 @@ def page(app):
         "section{margin:2rem 0}button,input,textarea,select{font:inherit}"
         ".settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.8rem;flex:1}"
         ".settings label{display:grid;gap:.3rem;align-content:start}.settings textarea{min-height:6rem}</style><h1>WellMonitor Bot</h1>",
-        "<nav><a href='#sources'>Источники</a><a href='#mail'>Почта</a><a href='#schedule'>Расписание</a>"
+        "<nav><a href='#setup'>Мастер подключения</a><a href='#sources'>Источники</a><a href='#mail'>Почта</a><a href='#schedule'>Расписание</a>"
         "<a href='#history'>История</a><a href='#system'>Система</a></nav>",
-        f"<p>Сборщик: {escape(str(runtime.get('collector', 'Ожидает запуска')))} · "
+        f"<p>Сборщик: {escape(str(runtime.get('collector', 'Запускается') if runtime['worker_active'] else 'Остановлен'))} · "
         f"Сообщений: {current['total']} · Почта: {current['mail']}</p>",
         f"<p>Следующий отчёт: {escape(current['next_report'])}</p>",
+        f"<p>Последняя отметка сборщика, секунд назад: {runtime.get('heartbeat_age_seconds', '—')}</p>",
+        wizard_page(app, form),
         f"<section id='sources'><h2>Источники</h2><table><tr><th>Источник</th><th>ID</th><th>Сообщения</th>"
         f"<th>Последнее сообщение (UTC)</th><th>Полнота</th></tr>{rows}</table>",
         form(t, "check-max", "Проверить MAX"), "</section>",
@@ -140,7 +152,7 @@ def handler_for(app, port):
             pass
 
         def respond(self, code, body="", content="text/plain"):
-            output = body.encode()
+            output = body.encode() if isinstance(body, str) else body
             self.send_response(code)
             self.send_header("Content-Type", content + "; charset=utf-8")
             self.send_header("Content-Length", str(len(output)))
@@ -171,6 +183,13 @@ def handler_for(app, port):
                 self.respond(200, page(app), "text/html")
             elif self.path == "/status":
                 self.respond(200, json.dumps(status(app), ensure_ascii=False), "application/json")
+            elif self.path == "/setup-preview.eml":
+                try:
+                    wire = (app.root / "setup-preview.eml").read_bytes()
+                except FileNotFoundError:
+                    self.respond(404)
+                    return
+                self.respond(200, wire, "application/octet-stream")
             else:
                 self.respond(404)
 
@@ -192,7 +211,7 @@ def handler_for(app, port):
                         self.respond(503)
                         return
                     code = collector.webhook(self.headers.get("X-Max-Bot-Api-Secret", ""), app.webhook_secret(), raw)
-                except (ValueError, OSError):
+                except ValueError:
                     code = 400
                 except Exception:
                     app.log.error("WEBHOOK_STORE_FAILED")
@@ -214,12 +233,22 @@ def handler_for(app, port):
             except (ValueError, KeyError, OSError, RuntimeError) as exc:
                 code = getattr(exc, "code", type(exc).__name__)
                 app.log.warning("WEB_ACTION %s", code)
+                if self.path.startswith("/setup/"):
+                    detail = getattr(exc, "code", "Ошибка локальной настройки или подключения")
+                    self.respond(400, f'<p>{escape(detail)}</p><a href="/#setup">Вернуться к мастеру</a>', "text/html")
+                    return
                 self.respond(400, "Операция завершилась ошибкой. Код " + code)
+                return
+            if self.path.startswith("/setup/"):
+                self.respond(200, f'<p>{escape(result)}</p><a href="/#setup">Вернуться к мастеру</a>', "text/html")
                 return
             self.respond(200, json.dumps(result, ensure_ascii=False), "application/json")
 
         def action(self, fields):
             from datetime import date
+            if self.path.startswith("/setup/"):
+                from .setup_wizard import action
+                return action(app, self.path.removeprefix("/setup/"), fields)
             if self.path == "/check-max":
                 return app.check_max()
             if self.path == "/check-mail":
@@ -245,9 +274,43 @@ def handler_for(app, port):
 
     return Handler
 
-def serve(app, port):
+def serve(app, port, *, collect=False):
+    import threading
+    from .release import atomic_write
+
     if not 1 <= port <= 65535:
         raise ValueError("Некорректный порт")
-    with ThreadingHTTPServer(("127.0.0.1", port), handler_for(app, port)) as http:
+    control = app.root / "server.control"
+    stop_file = app.root / "stop.request"
+
+    class LocalServer(ThreadingHTTPServer):
+        def service_actions(self):
+            try:
+                requested = stop_file.read_bytes()
+            except FileNotFoundError:
+                return
+            stop_file.unlink(missing_ok=True)
+            if hmac.compare_digest(requested, app.csrf.encode()):
+                app.stop.set()
+                threading.Thread(target=self.shutdown, daemon=True).start()
+
+    with LocalServer(("127.0.0.1", port), handler_for(app, port)) as http:
+        atomic_write(control, app.csrf.encode())
         print(f"http://127.0.0.1:{port}", flush=True)
-        http.serve_forever()
+        if collect:
+            def work():
+                try:
+                    app.run()
+                finally:
+                    http.shutdown()
+            app.worker = threading.Thread(target=work, daemon=True)
+            app.worker.start()
+        try:
+            http.serve_forever()
+            if collect and not app.stop.is_set():
+                raise RuntimeError("COLLECTOR_STOPPED")
+        finally:
+            app.stop.set()
+            control.unlink(missing_ok=True)
+            if collect:
+                app.worker.join(10)

@@ -28,12 +28,18 @@ def address(value):
         raise ValueError("Укажите почтовый адрес без имени и пробелов")
     return value
 
+def csv_cell(value):
+    """Prevent spreadsheet evaluation while preserving exact originals in TXT and JSON."""
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")) else value
+
 class EmailProvider:
     def __init__(self, host, port, tls, *, username=None, password=None, mock=False, approved=False):
         if mock and (host != "127.0.0.1" or tls != "mock" or username or password):
             raise ValueError("Небезопасный адрес Mock SMTP")
         if not mock and (not approved or tls not in ("starttls", "implicit")):
             raise PermissionError("Требуются согласованный SMTP и TLS")
+        if not host or (username and not password):
+            raise ValueError("Укажите SMTP-сервер и пароль для заданного логина")
         self.host, self.port, self.tls = host, port, tls
         self.username, self.password = username, password
 
@@ -111,7 +117,8 @@ def make_archive(journal, sources, start, end, formats):
             output = io.StringIO(newline="")
             writer = csv.writer(output)
             writer.writerow(("mid", "published_utc", "author", "text"))
-            writer.writerows((row["mid"], iso_ms(row["published"]), row["author"], row["text"]) for row in rows)
+            writer.writerows((csv_cell(row["mid"]), iso_ms(row["published"]), csv_cell(row["author"]),
+                              csv_cell(row["text"])) for row in rows)
             files[stem + ".csv"] = output.getvalue().encode("utf-8")
         manifest_sources.append({"chat_id": chat, "name": name, "count": len(rows),
                                  "coverage": "UNVERIFIED", "history_checks": coverage[chat]})

@@ -116,11 +116,11 @@ class MaxAPI:
         chat = self._request(f"/chats/{chat_id}")
         if chat.get("chat_id") != chat_id or chat.get("type") != "chat":
             raise MaxError("MAX_EXPECTED_GROUP")
-        members = object_list(self._request(f"/chats/{chat_id}/members/admins"), "members", 10000)
-        for member in members:
-            permissions = member.get("permissions") or []
-            if member.get("user_id") == bot_id and isinstance(permissions, list) and "read_all_messages" in permissions:
-                return {"chat_id": chat_id, "title": chat.get("title"), "read_all_messages": True}
+        member = self._request(f"/chats/{chat_id}/members/me")
+        permissions = member.get("permissions")
+        if (member.get("user_id") == bot_id and member.get("is_admin") is True
+                and isinstance(permissions, list) and "read_all_messages" in permissions):
+            return {"chat_id": chat_id, "title": chat.get("title"), "read_all_messages": True}
         raise MaxError("MAX_READ_PERMISSION")
 
     def history_page(self, chat_id, start, end, count=100):
