@@ -1,0 +1,30 @@
+test_ambiguous (test_core.Tests.test_ambiguous) ... ok
+test_bad_line (test_core.Tests.test_bad_line) ... ok
+test_conflict (test_core.Tests.test_conflict) ... ok
+test_duplicate_parameter (test_core.Tests.test_duplicate_parameter) ... ok
+test_ingest_idempotent (test_core.Tests.test_ingest_idempotent) ... ok
+test_model_allowlist (test_core.Tests.test_model_allowlist) ... ok
+test_normalization (test_core.Tests.test_normalization) ... ok
+test_ollama_fallback (test_core.Tests.test_ollama_fallback) ... ok
+test_ollama_reject_real (test_core.Tests.test_ollama_reject_real) ... ok
+test_ollama_valid_mock_http (test_core.Tests.test_ollama_valid_mock_http) ... ok
+test_reject_naive_time (test_core.Tests.test_reject_naive_time) ... ok
+test_reject_real (test_core.Tests.test_reject_real) ... ok
+test_report (test_core.Tests.test_report) ... ok
+test_same_timestamp_skipped (test_core.Tests.test_same_timestamp_skipped) ... ok
+test_units (test_core.Tests.test_units) ... ok
+test_window (test_core.Tests.test_window) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.129s
+
+OK
+
+CLI first run:
+{"mode": "SYNTHETIC_ONLY", "inserted": 9, "messages": 4, "observations": 6, "alerts": 1, "reviews": 1, "ai_statuses": ["MOCK"]}
+
+CLI repeat:
+{"mode": "SYNTHETIC_ONLY", "inserted": 0, "messages": 4, "observations": 6, "alerts": 1, "reviews": 1, "ai_statuses": ["MOCK"]}
+
+CLI Ollama unavailable:
+{"mode": "SYNTHETIC_ONLY", "inserted": 9, "messages": 4, "observations": 6, "alerts": 1, "reviews": 1, "ai_statuses": ["FALLBACK"]}

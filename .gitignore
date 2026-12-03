@@ -1,0 +1,10 @@
+research/
+output/
+.env
+*.db
+*.sqlite*
+__pycache__/
+.venv/
+*.eml
+
+output*/
