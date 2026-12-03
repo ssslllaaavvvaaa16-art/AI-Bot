@@ -29,3 +29,7 @@ flowchart TD
 - Диалог: только разрешённые read-only запросы к параметризованным сервисным методам; ответы со ссылками на chat_id/mid; не давать LLM произвольный SQL или tools. RAG позже для утверждённых документов.
 - Отправка: transactional outbox с idempotency key (report date, recipient, version), SMTP/API только по allowlist, ручная проверка/подтверждение перед первым пилотом, retries with backoff, доставка/ошибки раздельно. 07:00 scheduler, восстановление пропущенного запуска. EML stub сейчас.
 - WellMonitor 3.0: versioned JSON mapping adapter, отдельный контракт и dry-run; не изменять существующие репозитории. Mini App: MAX Bridge, server-side initData verification, RBAC, same-origin API, React/MAX UI; не имеет самостоятельного доступа к чатам.
+
+## Release 1.0 RC
+
+Официальный MAX → Collector → SQLite revisions и marker → согласованный снимок периода → файлы и EML → журнал доставки. Консоль и webhook работают на loopback, внешний прокси пилота выставляет только маршрут webhook. Scheduler восстанавливает ограниченное число пропущенных отчётов. Директории Mock и Live не разделяют сохранённые события. Старый раздел «Реализовано» выше описывает Stage 00. PostgreSQL, аналитика и внешние ассистенты не входят в базовый релиз.

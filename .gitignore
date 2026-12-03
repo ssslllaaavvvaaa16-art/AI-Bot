@@ -8,3 +8,9 @@ __pycache__/
 *.eml
 
 output*/
+
+*.dpapi
+secrets/
+settings.local.json
+*.log
+*.log.[0-9]

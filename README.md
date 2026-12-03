@@ -1,40 +1,59 @@
-# WellMonitor AI Bot — Stage 00 / v0.1.0
+# WellMonitor Bot · Release 1.0 RC
 
-Локальный прототип с синтетическими данными. Не подключается к MAX и не отправляет письма. Python 3.11+ (проверен 3.13.5 Linux), без обязательных внешних зависимостей. Windows-инструкции ниже подготовлены, но Windows не тестировался.
+Приложение на Python 3.11+ собирает сообщения из групп MAX в SQLite и формирует сводки для отправки по электронной почте. Для сборщика, отчётов и почты достаточно стандартной библиотеки Python.
 
-## Windows PowerShell
+## Запуск тестового сценария на Windows
 
-Распакуй архив в `D:\Codex\WellMonitor-AI-Bot`, открой PowerShell в папке, где лежит README.
-
-```powershell
-cd D:\Codex\WellMonitor-AI-Bot
-py -3.12 -m unittest discover -s tests -v
-py -3.12 -m wellmonitor_bot
-```
-
-Если `py -3.12` не установлен, используй `python` версии 3.11+. Установка pip-пакетов не нужна. Файлы появятся в `output\2026-12-03\`. Открывать EML можно только для просмотра, не отправлять. База `output\demo.db` сохранит историю; повторный запуск не вставляет дубликаты. `--output output2` для отдельного теста.
-
-## Локальный Ollama (необязательно)
-
-Установить официальный Ollama самостоятельно; предварительно проверить модель/лицензию, отключить облачный режим и настроить блокировку egress. Получение модели из реестра возможно только на разрешённом тестовом ПК. После скачивания запускать offline. Не выполнять `ollama launch chatgpt`.
+Откройте PowerShell 7 в каталоге проекта.
 
 ```powershell
-# Для разрешённого тестового ПК с интернетом:
-ollama pull qwen3:4b
-# После перехода в offline-режим и запуска Ollama:
-py -3.12 -m wellmonitor_bot --ollama --model qwen3:4b --output output-ollama
+pwsh -NoProfile -File .\scripts\start-release.ps1 -Data .\output-rc -Command demo
+pwsh -NoProfile -File .\scripts\start-release.ps1 -Data .\output-rc\demo-rc-ui -Command web
 ```
 
-Статусы: MOCK (по умолчанию), FALLBACK (модель недоступна/ответ невалиден), OLLAMA_UNVERIFIED_REVIEW_REQUIRED (валидный формат, смысл не подтверждён). Реальная модель в текущей среде не запускалась, HTTP тестируется mock.
+Откройте http://127.0.0.1:18767. В истории видна отправка через Mock SMTP. Пять TXT, report.eml и манифест лежат в `output-rc\demo-rc`. Сценарий сам поднимает локальные заглушки на временных портах.
 
-## Повторное получение исследованных репозиториев (опционально)
+## Управление
 
 ```powershell
-powershell -NoProfile -File .\scripts\clone-research.ps1
+python -m wellmonitor_bot.release --data output-release init
+python -m wellmonitor_bot.release --data output-release web
+python -m wellmonitor_bot.release --data output-release report 2026-12-03
+python -m wellmonitor_bot.release --data output-release backup
+python -m wellmonitor_bot.release --data output-release status
 ```
 
-Скрипт загружает закреплённые ревизии только в исключённую папку research. Требует Git, интернет. Не запускает сборку, зависимости и сторонние install scripts. Клонирование в текущей среде не выполнено из-за DNS. Прочитай DEPENDENCY_AUDIT.md.
+Консоль на localhost. Измените источники, отчётное окно, расписание, форматы и почту в разделе «Система → Настройки», затем перезапустите процесс. `run` запускает сборщик и консоль. `collect ДАТА` запрашивает доступную историю окна, `report ДАТА` создаёт EML, `deliver ДАТА` выполняет разрешённую доставку согласно настройке. Команды `check-max` и `check-mail` проверяют подключения. Пока процесс `run` удерживает каталог, используйте панель или остановите процесс перед ручной операцией. Дата — день окончания отчётного окна. По умолчанию граница 02:00, отправка в 07:00, Asia/Yekaterinburg и пять UTF-8 TXT.
 
-## Codex
+`backup.sqlite` и `backup-auto.sqlite` — снимки SQLite. Для восстановления остановите приложение и поместите проверенную копию под именем `wellmonitor.sqlite` в отдельный каталог данных с соответствующим `settings.json`. Отчёты и EML копируются отдельно. Импортируйте CSV как текст, если открываете переписку в табличном редакторе.
 
-Открой папку как новый проект. Прочитай AGENTS.md и ROADMAP.md. Stage 00B завершён на синтетике, 00C остаётся открытым. Не подключай реальные чаты до согласования. GitHub-репозиторий не создан автоматически; архив не содержит .git. При необходимости `git init`, `git add .`, `git commit -m "Stage 00 synthetic POC"`, затем создай отдельный приватный репозиторий самостоятельно.
+## Пилот MAX после согласования
+
+1. Создайте чат-бота в разделе «Чат-боты» на [платформе MAX для партнёров](https://business.max.ru/). Пройдите проверку, если платформа её требует. Скопируйте токен в настройках бота. См. [подключение через API](https://dev.max.ru/docs/chatbots/bots-coding/prepare/).
+2. Добавьте бота в согласованные тестовые группы. Назначьте администратором с правом `read_all_messages` и получите их ID по [инструкции MAX](https://dev.max.ru/docs-api/methods/GET/chats). Введите ID и имена источников в интерфейсе. `mock_max` оставьте пустым. Для тестов выберите polling, для постоянной эксплуатации — webhook. Используйте отдельный каталог `output-pilot`.
+3. Установите согласованный корневой сертификат в системное доверенное хранилище или передайте проверенный PEM через `WMB_MAX_CA_FILE`. Платформа использует [platform-api2.max.ru](https://dev.max.ru/docs-api/).
+4. Сохраните токен через `pwsh -File .\scripts\set-release-secret.ps1 -Data .\output-pilot -Kind MAX_TOKEN`. Запустите проверку `pwsh -File .\scripts\start-release.ps1 -Data .\output-pilot -EnableMax -Command check-max`. DPAPI привязывает секрет к пользователю Windows и этому компьютеру.
+5. Для webhook сохраните отдельный секрет `WEBHOOK_SECRET` (5–256 символов из букв ASCII, цифр, подчёркивания и дефиса). Согласованный HTTPS reverse proxy на 443 должен направлять только POST `/max/webhook` к `127.0.0.1:18767` и передавать `X-Max-Bot-Api-Secret`. После согласования зарегистрируйте подписку в остановленном приложении. Команды приведены ниже. Правила доставки указаны в [POST /subscriptions](https://dev.max.ru/docs-api/methods/POST/subscriptions).
+
+```powershell
+.\scripts\start-release.ps1 -Data .\output-pilot -EnableMax -Command subscribe -CommandArgs @('https://СОГЛАСОВАННЫЙ-ХОСТ/max/webhook','--approve')
+pwsh -File .\scripts\start-release.ps1 -Data .\output-pilot -EnableMax -Command run
+```
+
+Если на боте есть подписка, Long Polling остановится. Управляйте подпиской через согласованного администратора. Штатный сервис должен оставаться доступен в пределах окна повторной доставки MAX.
+
+## Почта и автозапуск после согласования
+
+В панели задайте согласованный SMTP-сервер, порт, `starttls` или `implicit`, отправителя, получателей и имя пользователя. Начните с `DRY_RUN` и проверьте содержимое EML. Для SMTP-пароля используйте скрипт DPAPI с видом `SMTP_PASSWORD`. После согласования переключите режим на `LIVE`, запустите `check-mail` с `-EnableSmtp`, затем выполните согласованную тестовую отправку через `deliver` с датой тестового отчёта. Для регулярной работы запускайте с `-EnableMax -EnableSmtp`.
+
+`RETRYABLE` допускает до трёх попыток с паузой. `SENT` означает подтверждение SMTP-сервером. `UNKNOWN` и оставшийся после аварии `SENDING` требуют сверки по Message-ID с почтовым администратором. Эти статусы блокируют автоматическую повторную отправку. Поздние изменения после закрытия отправленного отчёта требуют согласования процедуры корректировки.
+
+```powershell
+pwsh -File .\scripts\install-release-task.ps1 -Data .\output-pilot -EnableMax -EnableSmtp
+```
+
+Команда выводит параметры. После разрешения добавьте `-Register`. Задание запускается при входе согласованного пользователя Windows, с повторным запуском при ошибке и ограничением одного экземпляра. Для работы до входа пользователя нужен отдельный согласованный контур выполнения.
+
+## Разработка
+
+`python -m unittest discover -s tests -v` запускает синтетические и loopback-тесты. `python -m wellmonitor_bot` запускает прежнее демо Stage 00. Spec Kit v1.4.7 установлен в отдельном окружении на D. Конституция — в `.specify/memory/constitution.md`, требования F01–F08 — в `specs/`. Активный блок можно переключить через `SPECIFY_FEATURE_DIRECTORY`. См. [MASTER_PLAN.md](MASTER_PLAN.md), [BLOCKERS.md](BLOCKERS.md) и [PILOT.md](PILOT.md).
