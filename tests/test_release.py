@@ -63,6 +63,35 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(json.loads(bundle.read("Фаза 1.json"))[0]["text"], messages[0]["body"]["text"])
             self.assertIn('"Текст, ""кавычки""', bundle.read("Фаза 1.csv").decode())
             self.assertNotIn("Вне окна", bundle.read("Фаза 1.txt").decode())
+            self.assertEqual(bundle.read("Фаза 2.txt"), b"")
+
+    def test_interrupted_transaction_keeps_acknowledged_data(self):
+        record = normalize_update(created(sample(-101, "acknowledged", self.start)), {-101})
+        self.app.journal.append([record], bot_id=42, marker=10)
+        worker = (
+            "import os,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute('BEGIN IMMEDIATE'); "
+            "db.execute('DELETE FROM max_message'); db.execute('UPDATE max_cursor SET marker=99'); os._exit(73)"
+        )
+        attempt = subprocess.run([sys.executable, "-c", worker, str(self.app.journal.path)], timeout=10)
+        self.assertEqual(attempt.returncode, 73)
+        recovered = App(self.app.root)
+        self.addCleanup(recovered.close)
+        self.assertEqual(recovered.journal.cursor(42), 10)
+        messages, _ = recovered.journal.snapshot({-101}, self.start, self.end)
+        self.assertEqual([row["mid"] for row in messages[-101]], ["acknowledged"])
+
+    def test_unavailable_and_malformed_history_have_explicit_coverage(self):
+        mock = MockMAX({-101: "Разрешённый"})
+        bad = sample(-101, "bad", self.start)
+        bad["body"] = None
+        mock.messages.append(bad)
+        port = self.enterContext(serve(mock.server()))
+        self.app.config = self.app.save({"mock_max": f"http://127.0.0.1:{port}"})
+        self.app.reconcile(self.start, self.end)
+        messages, checks = self.app.journal.snapshot(self.app.sources, self.start, self.end)
+        self.assertEqual(checks[-101][0]["status"], "MAX_MISSING_BODY")
+        self.assertEqual(checks[-102][0]["status"], "MAX_HTTP_403")
+        self.assertFalse(any(messages.values()))
 
     def test_cursor_rollback_dedup_edit_delete_and_backup(self):
         message = sample(-101, "id", self.start, "before")
