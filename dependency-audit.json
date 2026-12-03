@@ -232,5 +232,57 @@
     "open_items": "0",
     "decision": "Справочник",
     "findings": "Два файла в дереве; ссылки на официальные и неофициальные проекты. Не запускать инструкции; каждый кандидат проверять отдельно."
+  },
+  {
+    "repo": "max-messenger/max-bot-api-client-go",
+    "commit": "54a9aaaa91c08e2972ca485601f06e4dd6344931",
+    "date": "2026-12-03",
+    "license": "Apache-2.0 (verify at pinned revision)",
+    "version": "v2.4.5 (release)",
+    "inspected": "Pending pinned source audit",
+    "dependencies": "Go module dependencies (pending source audit)",
+    "test_evidence": "Pending clone",
+    "open_items": "Not checked",
+    "decision": "Official SDK candidate; compare against Python HTTP adapter",
+    "findings": "Official Go client. Different runtime from preferred Python/SQLite prototype; research only."
+  },
+  {
+    "repo": "max-messenger/max-bot-api-client-ts",
+    "commit": "b12659d052acf54aa6a5945041b242a2ea1dd817",
+    "date": "2026-12-03",
+    "license": "MIT (verify at pinned revision)",
+    "version": "1.1.0 (changelog)",
+    "inspected": "Pending pinned source audit",
+    "dependencies": "Node/npm dependencies (pending source audit)",
+    "test_evidence": "Pending clone",
+    "open_items": "Not checked",
+    "decision": "Official SDK candidate; compare against Python HTTP adapter",
+    "findings": "Official TypeScript client; current changelog removes retired GET /chats. Different runtime from preferred Python prototype; research only."
+  },
+  {
+    "repo": "max-messenger/api-schema",
+    "commit": "0016ff3b8cd54c3842b662c8a440eb87ed9cb2b1",
+    "date": "2026-12-03",
+    "license": "Apache-2.0 (verify at pinned revision)",
+    "version": "OpenAPI 0.0.34 (reported)",
+    "inspected": "Pending pinned schema audit",
+    "dependencies": "OpenAPI schema",
+    "test_evidence": "Pending clone",
+    "open_items": "Not checked",
+    "decision": "Authoritative contract fixture source",
+    "findings": "Official MAX schema is better suited to validating a thin Python adapter than porting an SDK."
+  },
+  {
+    "repo": "max-messenger/maxbot",
+    "commit": "f498e9853585b15e340ebf2c442d863db6114c38",
+    "date": "2026-12-03",
+    "license": "Apache-2.0 (verify at pinned revision)",
+    "version": "Go framework (reported)",
+    "inspected": "Pending pinned source audit",
+    "dependencies": "Go module dependencies (pending source audit)",
+    "test_evidence": "Pending clone",
+    "open_items": "Not checked",
+    "decision": "Official framework reference; not selected for Python prototype",
+    "findings": "Review webhook lifecycle, dependency tree and Go version before future adoption. Research only."
   }
 ]
