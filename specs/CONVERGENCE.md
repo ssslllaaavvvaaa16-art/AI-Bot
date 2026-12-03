@@ -11,6 +11,6 @@
 | F05 | test_smtp_uncertain_prevents_automatic_duplicate, test_smtp_retryable_before_data_and_crash_claim | Реальная доставка через согласованный SMTP |
 | F06 | test_schedule_and_single_instance, preview задания Windows | Регистрация и тест после входа пользователя |
 | F07 | test_webhook_and_browser_boundaries, открытие истории из копии демонстрации | Работа пользователей в пилоте |
-| F08 | 27 тестов и сценарий RC в PowerShell | 14-дневная приёмка |
+| F08 | 28 тестов и сценарий RC в PowerShell | 14-дневная приёмка |
 
 Основные различия пилота и демо отражены в BLOCKERS.md. Операционные задачи, требующие внешнего доступа, остаются открытыми.

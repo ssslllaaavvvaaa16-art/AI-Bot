@@ -6,6 +6,8 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from urllib.parse import urlencode
@@ -179,3 +181,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM release_log WHERE state='DRY_RUN'").fetchone()[0], 3)
         with singleton(self.app.root), self.assertRaises(RuntimeError), singleton(self.app.root):
             self.fail("Second lock was granted")
+
+    def test_release_cli_dispatch(self):
+        base = [sys.executable, "-X", "utf8", "-m", "wellmonitor_bot.release", "--data", str(self.app.root)]
+        initialized = subprocess.run([*base, "init"], check=True, capture_output=True, encoding="utf-8", timeout=10)
+        self.assertEqual(Path(json.loads(initialized.stdout)), self.app.config_path)
+        result = subprocess.run([*base, "report", str(self.day)], check=True, capture_output=True,
+                                encoding="utf-8", timeout=10)
+        self.assertEqual(json.loads(result.stdout), "EML_READY")

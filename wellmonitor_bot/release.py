@@ -348,13 +348,13 @@ def main():
     parser = argparse.ArgumentParser(description="WellMonitor Bot Release 1.0")
     parser.add_argument("--data", type=Path, default=Path("output-release"))
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("init", "check-max", "check-mail", "status", "backup", "demo"):
-        sub.add_parser(command)
-    for command in ("collect", "report", "deliver"):
-        child = sub.add_parser(command)
+    for name in ("init", "check-max", "check-mail", "status", "backup", "demo"):
+        sub.add_parser(name)
+    for name in ("collect", "report", "deliver"):
+        child = sub.add_parser(name)
         child.add_argument("day", type=date.fromisoformat)
-    for command in ("run", "web"):
-        child = sub.add_parser(command)
+    for name in ("run", "web"):
+        child = sub.add_parser(name)
         child.add_argument("--port", type=int, default=18767)
     subsc = sub.add_parser("subscribe")
     subsc.add_argument("url")
