@@ -57,3 +57,9 @@ pwsh -File .\scripts\install-release-task.ps1 -Data .\output-pilot -EnableMax -E
 ## Разработка
 
 `python -m unittest discover -s tests -v` запускает синтетические и loopback-тесты. `python -m wellmonitor_bot` запускает прежнее демо Stage 00. Spec Kit v1.4.7 установлен в отдельном окружении на D. Конституция — в `.specify/memory/constitution.md`, требования F01–F08 — в `specs/`. Активный блок можно переключить через `SPECIFY_FEATURE_DIRECTORY`. См. [MASTER_PLAN.md](MASTER_PLAN.md), [BLOCKERS.md](BLOCKERS.md) и [PILOT.md](PILOT.md).
+
+## Подготовка пилота · Stage 08
+
+Для запуска демонстрации используйте `Start-WellMonitor.cmd`, для открытия панели — `Open-Dashboard.cmd`, для проверки — `Check-WellMonitor.cmd`, для остановки — `Stop-WellMonitor.cmd`. Команды используют установленный PowerShell 7. Профиль выбирается явно при запуске. Настройки и данные находятся в `output-pilot` на диске D.
+
+Подключение одной согласованной группы описано в [FIRST_TEST_CHAT.md](FIRST_TEST_CHAT.md). Результаты техаудита и границы текущей приёмки описаны в [AUDIT_STAGE_08.md](AUDIT_STAGE_08.md). Для существующих команд прямого запуска TEST и PRODUCTION укажите соответствующий `-Profile` или `--profile` и их отдельный каталог данных.

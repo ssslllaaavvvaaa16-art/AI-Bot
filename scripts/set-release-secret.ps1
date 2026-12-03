@@ -13,7 +13,11 @@ $target = Join-Path $dir ($Kind + '.dpapi')
 $temp = Join-Path $dir ([IO.Path]::GetRandomFileName())
 try {
     $secret | ConvertFrom-SecureString | Set-Content -LiteralPath $temp -Encoding ascii -NoNewline
-    [IO.File]::Move($temp, $target, $true)
+    if (Test-Path -LiteralPath $target) {
+        [IO.File]::Replace($temp, $target, $null)
+    } else {
+        [IO.File]::Move($temp, $target)
+    }
 } finally {
     $secret.Dispose()
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }

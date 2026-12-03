@@ -2,7 +2,8 @@
 param(
     [string]$Data = (Join-Path $PSScriptRoot '..\output-release'),
     [string]$Python = 'python',
-    [ValidateSet('run','web','check-max','check-mail','demo','status','backup','collect','report','deliver','subscribe','init')]
+    [ValidateSet('DEMO','TEST','PRODUCTION')][string]$Profile = 'DEMO',
+    [ValidateSet('run','web','check-max','check-mail','demo','status','backup','collect','report','deliver','subscribe','init','stop')]
     [string]$Command = 'run',
     [string[]]$CommandArgs = @(),
     [switch]$EnableMax,
@@ -32,7 +33,7 @@ try {
             } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer); $secure.Dispose() }
         }
     }
-    & $Python -m wellmonitor_bot.release --data $Data $Command @CommandArgs
+    & $Python -m wellmonitor_bot.release --data $Data --profile $Profile $Command @CommandArgs
     exit $LASTEXITCODE
 } finally {
     foreach ($key in $secretKinds.Keys) {

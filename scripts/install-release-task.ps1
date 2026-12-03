@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Data,
     [string]$Python = 'python',
+    [ValidateSet('DEMO','TEST','PRODUCTION')][string]$Profile = 'DEMO',
     [string]$TaskName = 'WellMonitor Bot Release 1.0',
     [switch]$Register,
     [switch]$EnableMax,
@@ -12,11 +13,11 @@ $Data = [IO.Path]::GetFullPath($Data)
 $pythonPath = (Get-Command $Python -CommandType Application | Select-Object -First 1).Source
 $pwsh = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
 if (-not (Test-Path -LiteralPath $pwsh)) {
-    $pwsh = (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source
+    $pwsh = (Get-Command powershell.exe -CommandType Application | Select-Object -First 1).Source
 }
 $launch = Join-Path $PSScriptRoot 'start-release.ps1'
 if (@($Data,$pythonPath,$launch) -match '["\r\n]') { throw 'Invalid character in task path' }
-$arguments = "-NoLogo -NoProfile -File `"$launch`" -Data `"$Data`" -Python `"$pythonPath`""
+$arguments = "-NoLogo -NoProfile -File `"$launch`" -Data `"$Data`" -Python `"$pythonPath`" -Profile $Profile"
 if ($EnableMax) { $arguments += ' -EnableMax' }
 if ($EnableSmtp) { $arguments += ' -EnableSmtp' }
 if (-not $Register) {
